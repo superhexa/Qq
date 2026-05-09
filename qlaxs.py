@@ -14,11 +14,23 @@ import binascii
 from os import urandom
 from urllib.parse import urlencode
 import subprocess
+import shutil
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import urllib.parse
 from hsopyt import Gorgon, Ladon, Argus, md5
 import SignerPy
+
+try:
+    from colorama import Fore, Back, Style, init as colorama_init
+    colorama_init(autoreset=True)
+except ImportError:
+    class _NoColor:
+        def __getattr__(self, name):
+            return ''
+    Fore = _NoColor()
+    Back = _NoColor()
+    Style = _NoColor()
 
 HOST = "api19-normal-c-alisg.tiktokv.com"
 
@@ -81,6 +93,7 @@ class Statistics:
         self.accounts_with_money = 0
         self.accounts_1m_likes = 0
         self.lock = threading.Lock()
+        self.start_time = time.time()
 
     def update_followers_range(self, followers):
         try:
@@ -188,6 +201,31 @@ class Statistics:
             if money > 0:
                 self.accounts_with_money += 1
 
+    def get_elapsed(self):
+        return time.time() - self.start_time
+
+    def get_speed(self):
+        elapsed = self.get_elapsed()
+        if elapsed > 0:
+            return self.checked / elapsed
+        return 0.0
+
+    def get_eta(self):
+        speed = self.get_speed()
+        if speed > 0:
+            return (self.lines - self.checked) / speed
+        return 0.0
+
+    def get_progress_pct(self):
+        if self.lines > 0:
+            return (self.checked / self.lines) * 100.0
+        return 0.0
+
+    def get_pct(self, value):
+        if self.checked > 0:
+            return (value / self.checked) * 100.0
+        return 0.0
+
 
 class ProxyManager:
     def __init__(self):
@@ -229,6 +267,14 @@ class ProxyManager:
                 self.proxies.append(proxy)
             if proxy in self.bad_proxies:
                 self.bad_proxies.remove(proxy)
+
+    def get_active_count(self):
+        with self.proxy_lock:
+            return len(self.proxies)
+
+    def get_bad_count(self):
+        with self.proxy_lock:
+            return len(self.bad_proxies)
 
 
 class AdvancedSession:
@@ -297,7 +343,7 @@ class tiktok:
         self.done_solve_captcha = 0
         self.workers = 200
         self.telegram = "https://api.telegram.org/bot"
-        self.your_username = "@nitropy"
+        self.your_username = "@DecimalValue"
         self.proxy_manager = ProxyManager()
         self.session_pool = self.create_session_pool()
         time.sleep(0.5)
@@ -1132,72 +1178,145 @@ class tiktok:
         except:
             return None
 
+    def format_time(self, seconds):
+        h = int(seconds // 3600)
+        m = int((seconds % 3600) // 60)
+        s = int(seconds % 60)
+        return f"{h:02d}:{m:02d}:{s:02d}"
+
+    def make_bar(self, value, max_val, width=15):
+        if max_val <= 0:
+            return Fore.LIGHTBLACK_EX + "\u2591" * width + Style.RESET_ALL
+        filled = min(int(width * value / max_val), width)
+        empty = width - filled
+        return Fore.CYAN + "\u2588" * filled + Fore.LIGHTBLACK_EX + "\u2591" * empty + Style.RESET_ALL
+
+    def make_progress_bar(self, pct, width=30):
+        filled = min(int(width * pct / 100), width)
+        empty = width - filled
+        if pct >= 100:
+            color = Fore.GREEN
+        elif pct >= 50:
+            color = Fore.YELLOW
+        else:
+            color = Fore.CYAN
+        return color + "\u2588" * filled + Fore.LIGHTBLACK_EX + "\u2591" * empty + Style.RESET_ALL
+
     def display_stats(self):
         while True:
             clear()
-            stats = f"""
-{'='*50}
-# TAB - TikTok Account Checker
-{'='*50}
+            s = self.stats
+            elapsed = s.get_elapsed()
+            speed = s.get_speed()
+            eta = s.get_eta()
+            progress = s.get_progress_pct()
+            total = max(s.checked, 1)
+            hit_pct = s.get_pct(s.hits)
+            sec_pct = s.get_pct(s.secured)
+            tfa_pct = s.get_pct(s.tofa)
+            bad_pct = s.get_pct(s.bad)
+            idk_pct = s.get_pct(s.idk)
+            cap_pct = s.get_pct(s.captcha_3D)
+            good_total = s.hits + s.secured + s.tofa
+            good_pct = s.get_pct(good_total)
+            active_proxies = self.proxy_manager.get_active_count()
+            bad_proxies = self.proxy_manager.get_bad_count()
 
-[ ] Hit's : {self.stats.hits}
-[ ] Secured : {self.stats.secured}
-[ ] 2FA : {self.stats.tofa}
-[ ] Bad's : {self.stats.bad}
-[ ] C/h = {self.stats.checked} / {self.stats.lines}
+            C = Fore.CYAN
+            G = Fore.GREEN
+            R = Fore.RED
+            Y = Fore.YELLOW
+            M = Fore.MAGENTA
+            W = Fore.WHITE
+            D = Fore.LIGHTBLACK_EX
+            B = Fore.BLUE
+            LG = Fore.LIGHTGREEN_EX
+            LR = Fore.LIGHTRED_EX
+            LY = Fore.LIGHTYELLOW_EX
+            LC = Fore.LIGHTCYAN_EX
+            LM = Fore.LIGHTMAGENTA_EX
+            RS = Style.RESET_ALL
+            BR = Style.BRIGHT
 
-{'='*50}
-[ ] Followers Ranges:
-[ ] 0 - 999 : {self.stats.followers_ranges['0-999']}
-[ ] 1k - 1.9k : {self.stats.followers_ranges['1k-1.9k']}
-[ ] 2k - 2.9k : {self.stats.followers_ranges['2k-2.9k']}
-[ ] 3k - 3.9k : {self.stats.followers_ranges['3k-3.9k']}
-[ ] 4k - 4.9k : {self.stats.followers_ranges['4k-4.9k']}
-[ ] 5k - 5.9k : {self.stats.followers_ranges['5k-5.9k']}
-[ ] 6k - 6.9k : {self.stats.followers_ranges['6k-6.9k']}
-[ ] 7k - 7.9k : {self.stats.followers_ranges['7k-7.9k']}
-[ ] 8k - 8.9k : {self.stats.followers_ranges['8k-8.9k']}
-[ ] 9k - 9.9k : {self.stats.followers_ranges['9k-9.9k']}
-[ ] 10k - 99k : {self.stats.followers_ranges['10k-99k']}
-[ ] 100k - 199k : {self.stats.followers_ranges['100k-199k']}
-[ ] 200k - 299k : {self.stats.followers_ranges['200k-299k']}
-[ ] 300k - 399k : {self.stats.followers_ranges['300k-399k']}
-[ ] 400k - 499k : {self.stats.followers_ranges['400k-499k']}
-[ ] 500k - 599k : {self.stats.followers_ranges['500k-599k']}
-[ ] 600k - 699k : {self.stats.followers_ranges['600k-699k']}
-[ ] 700k - 799k : {self.stats.followers_ranges['700k-799k']}
-[ ] 800k - 899k : {self.stats.followers_ranges['800k-899k']}
-[ ] 900k - 999k : {self.stats.followers_ranges['900k-999k']}
-[ ] 1m + : {self.stats.followers_ranges['1m+']}
+            border_top = f"{C}\u2554{'=' * 60}\u2557{RS}"
+            border_mid = f"{C}\u2560{'=' * 60}\u2563{RS}"
+            border_bot = f"{C}\u255a{'=' * 60}\u255d{RS}"
+            vl = f"{C}\u2551{RS}"
 
-{'='*50}
-[ ] Level Ranges:
-[ ] Level 1 - 9 : {self.stats.levels_ranges['1-9']}
-[ ] Level 10 - 19 : {self.stats.levels_ranges['10-19']}
-[ ] Level 20 - 29 : {self.stats.levels_ranges['20-29']}
-[ ] Level 30 - 39 : {self.stats.levels_ranges['30-39']}
-[ ] Level 40 - 49 : {self.stats.levels_ranges['40-49']}
-[ ] Level 50 : {self.stats.levels_ranges['50']}
+            print()
+            print(border_top)
+            print(f"{vl}  {BR}{LC}       TAB - TikTok Account Checker{RS}                   {vl}")
+            print(f"{vl}  {D}                Dev: {W}{BR}{self.your_username}{RS}                        {vl}")
+            print(border_mid)
 
-{'='*50}
-[ ] Password Lengths:
-[ ] 2 - 3 L : {self.stats.password_lengths['2-3']}
-[ ] 4 - 5 L : {self.stats.password_lengths['4-5']}
-[ ] 6 - 7 L : {self.stats.password_lengths['6-7']}
-[ ] 8 - 9 L : {self.stats.password_lengths['8-9']}
-[ ] 10 - 20 L : {self.stats.password_lengths['10-20']}
+            bar = self.make_progress_bar(progress)
+            print(f"{vl}  {Y}{BR}PROGRESS{RS}                                                 {vl}")
+            print(f"{vl}  [{bar}] {W}{BR}{progress:.1f}%{RS}  {D}({s.checked}/{s.lines}){RS}         {vl}")
+            print(f"{vl}  {D}Speed:{RS} {W}{speed:.1f}/s{RS} {D}|{RS} {D}Elapsed:{RS} {W}{self.format_time(elapsed)}{RS} {D}|{RS} {D}ETA:{RS} {W}{self.format_time(eta)}{RS}     {vl}")
+            print(border_mid)
 
-{'='*50}
-[ ] Verified : {self.stats.verified_accounts}
-[ ] Coins : {self.stats.accounts_with_coins}
-[ ] Money : ${self.stats.money:.2f}
-[ ] Likes +1m : {self.stats.accounts_1m_likes}
+            print(f"{vl}  {Y}{BR}RESULTS{RS}                                                  {vl}")
+            print(f"{vl}  {G}{BR}>> Hit's{RS}       {D}|{RS} {G}{BR}{s.hits:<8}{RS} {D}|{RS} {G}{hit_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {C}{BR}>> Secured{RS}     {D}|{RS} {C}{BR}{s.secured:<8}{RS} {D}|{RS} {C}{sec_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {Y}{BR}>> 2FA{RS}         {D}|{RS} {Y}{BR}{s.tofa:<8}{RS} {D}|{RS} {Y}{tfa_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {R}{BR}>> Bad's{RS}       {D}|{RS} {R}{BR}{s.bad:<8}{RS} {D}|{RS} {R}{bad_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {D}>> Unknown{RS}     {D}|{RS} {D}{s.idk:<8}{RS} {D}|{RS} {D}{idk_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {M}>> Captcha 3D{RS}  {D}|{RS} {M}{s.captcha_3D:<8}{RS} {D}|{RS} {M}{cap_pct:>6.2f}%{RS}                  {vl}")
+            print(f"{vl}  {LY}>> Retry{RS}       {D}|{RS} {LY}{s.retry:<8}{RS} {D}|{RS}                           {vl}")
+            print(f"{vl}  {D}---{RS}                                                      {vl}")
+            print(f"{vl}  {LG}>> Good Total{RS}  {D}|{RS} {LG}{BR}{good_total:<8}{RS} {D}|{RS} {LG}{good_pct:>6.2f}%{RS}                  {vl}")
+            print(border_mid)
 
-{'='*50}
-[ ] Programmer - {self.your_username}
-{'='*50}
-            """
-            print(stats)
+            f_values = list(s.followers_ranges.values())
+            f_max = max(f_values) if f_values else 1
+            f_total = sum(f_values)
+            print(f"{vl}  {Y}{BR}FOLLOWERS DISTRIBUTION{RS}                                   {vl}")
+            for label, count in s.followers_ranges.items():
+                f_pct = (count / f_total * 100) if f_total > 0 else 0.0
+                bar = self.make_bar(count, f_max, 12)
+                print(f"{vl}  {W}{label:>12}{RS} {bar} {C}{count:<5}{RS} {D}{f_pct:>5.1f}%{RS}                 {vl}")
+            print(border_mid)
+
+            l_values = list(s.levels_ranges.values())
+            l_max = max(l_values) if l_values else 1
+            l_total = sum(l_values)
+            print(f"{vl}  {Y}{BR}LEVEL DISTRIBUTION{RS}                                      {vl}")
+            for label, count in s.levels_ranges.items():
+                l_pct = (count / l_total * 100) if l_total > 0 else 0.0
+                bar = self.make_bar(count, l_max, 15)
+                print(f"{vl}  {W}Lv {label:>5}{RS}  {bar} {C}{count:<5}{RS} {D}{l_pct:>5.1f}%{RS}               {vl}")
+            print(border_mid)
+
+            p_values = list(s.password_lengths.values())
+            p_max = max(p_values) if p_values else 1
+            p_total = sum(p_values)
+            print(f"{vl}  {Y}{BR}PASSWORD LENGTH{RS}                                          {vl}")
+            for label, count in s.password_lengths.items():
+                p_pct = (count / p_total * 100) if p_total > 0 else 0.0
+                bar = self.make_bar(count, p_max, 15)
+                print(f"{vl}  {W}{label:>5} chr{RS}  {bar} {C}{count:<5}{RS} {D}{p_pct:>5.1f}%{RS}               {vl}")
+            print(border_mid)
+
+            print(f"{vl}  {Y}{BR}SPECIAL STATS{RS}                                            {vl}")
+            print(f"{vl}  {LM}>> Verified{RS}    {D}|{RS} {LM}{BR}{s.verified_accounts}{RS}                              {vl}")
+            print(f"{vl}  {LY}>> With Coins{RS}  {D}|{RS} {LY}{BR}{s.accounts_with_coins}{RS}                              {vl}")
+            print(f"{vl}  {G}>> Total Coins{RS} {D}|{RS} {G}{BR}{s.coins}{RS}                              {vl}")
+            print(f"{vl}  {LG}>> Money{RS}       {D}|{RS} {LG}{BR}${s.money:.2f}{RS}                            {vl}")
+            print(f"{vl}  {LC}>> Likes +1M{RS}   {D}|{RS} {LC}{BR}{s.accounts_1m_likes}{RS}                              {vl}")
+            print(border_mid)
+
+            if active_proxies > 0:
+                proxy_color = G
+            else:
+                proxy_color = R
+            print(f"{vl}  {Y}{BR}PROXY STATUS{RS}                                             {vl}")
+            print(f"{vl}  {proxy_color}>> Active:{RS} {W}{BR}{active_proxies}{RS}  {D}|{RS}  {R}>> Bad:{RS} {W}{BR}{bad_proxies}{RS}                        {vl}")
+            print(border_mid)
+
+            print(f"{vl}  {D}Programmer:{RS} {W}{BR}{self.your_username}{RS}                                  {vl}")
+            print(border_bot)
+            print()
+
             time.sleep(2)
 
     def proxy_update(self):
